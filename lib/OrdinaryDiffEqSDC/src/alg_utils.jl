@@ -216,5 +216,5 @@ end
 function nlsolve_η_first_iteration(
         ::OrdinaryDiffEqCore.AbstractNLSolver, integrator::ODEIntegrator
     )
-    return integrator.alg isa SDC
+    return unwrap_alg(integrator, true) isa SDC
 end

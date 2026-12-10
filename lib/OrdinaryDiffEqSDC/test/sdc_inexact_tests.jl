@@ -1,5 +1,6 @@
 using OrdinaryDiffEqSDC
 using SciMLBase
+using OrdinaryDiffEqNonlinearSolve: NLNewton
 using Test
 
 @testset "the inexact κ ramp is geometric and ends at κ_base" begin
