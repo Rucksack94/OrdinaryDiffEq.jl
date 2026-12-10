@@ -53,7 +53,7 @@ function sdc_validate_explicit(explicit_sweeper::SDCSweeper.T)
 end
 
 """
-    sdc_validate(num_nodes, quad_type, num_sweeps, step_update)
+    sdc_validate(num_nodes, quad_type, num_sweeps, step_update, sweeper, threading)
 
 Reject unusable parameter combinations at algorithm construction time.
 
@@ -108,33 +108,34 @@ function sdc_validate(
 end
 
 """
-    sdc_validate_inexact(num_sweeps, inexact_sweeps, inexact_factor)
+    sdc_validate_inexact(is_inexact, num_sweeps, nlsolve)
 
 Reject unusable parameter combinations for the inexact SDC.
 
-The final sweep must stay exact to produce the returned node values. On the 
-adaptive version, the embedded estimate is the difference between the last 
-two sweeps, thus a loose final sweep would corrupt both.
+The final sweep must stay exact to produce the returned node values; on the
+adaptive version the embedded estimate is the difference between the last two
+sweeps, so a loose final sweep would corrupt both. 
+Every sweep but the last is therefore inexact, and takes its `κ` off one geometric ramp 
+that runs from `1` at the first sweep down to the `κ` of `nlsolve` at the last:
+`κ(k) = κ_base * r^(num_sweeps - k)`, with `r = κ_base^(-1/(num_sweeps - 1))`.
 
-`inexact_factor` is the assumed per-sweep contraction of the SDC iteration,
-so it must lie in `(0, 1]` and the node-solve tolerance of sweep `k` is 
-loosened by `1/inexact_factor` per inexact sweep.
+Two constraints follow: 1. `num_sweeps ≥ 2`, since with one sweep the last sweep is the 
+only sweep and the flag has nothing to loosen. 2. `0 < nlsolve.κ < 1`, since the ramp 
+starts at `1` and a baseline above it would not be a loosening.
 """
-function sdc_validate_inexact(num_sweeps::Int, inexact_sweeps::Int, inexact_factor)
-    inexact_sweeps >= 0 || throw(ArgumentError(
-        "SDC: `inexact_sweeps` must be ≥ 0, got $(inexact_sweeps)"
+function sdc_validate_inexact(is_inexact::Bool, num_sweeps::Int, nlsolve)
+    is_inexact || return nothing
+    num_sweeps >= 2 || throw(ArgumentError(
+        "SDC: `num_sweeps` must be ≥ 2 for inexact SDC: the last sweep is always " *
+        "exact, so one sweep leaves the inexact flag nothing to loosen. " *
+        "Got $(num_sweeps)"
     ))
-    (num_sweeps == 0 || inexact_sweeps < num_sweeps) || throw(ArgumentError(
-        "SDC: `inexact_sweeps` must leave the final sweep exact, thus needs to be " *
-            "< num_sweeps = $(num_sweeps), got $(inexact_sweeps)"
-    ))
-    inexact_factor > 0 || throw(ArgumentError(
-        "SDC: `inexact_factor` is the assumed per-sweep contraction of the SDC " *
-            "iteration and needs to be in (0, 1], but got $(inexact_factor)"
-    ))
-    inexact_factor <= 1 || throw(ArgumentError(
-        "SDC: `inexact_factor` is the assumed per-sweep contraction of the SDC " *
-            "iteration and needs to be in (0, 1], but got $(inexact_factor)"
+    κ = _nlalg_get_κ(nlsolve)
+    0 < κ < 1 || throw(ArgumentError(
+        "SDC: `nlsolve.κ` must lie in (0, 1) for inexact SDC, since the ramp runs " *
+        "geometrically from 1 on the first sweep down to `nlsolve.κ` on the last: " *
+        "`κ = 1` collapses the ramp to no loosening, and a non-positive base has no " *
+        "fractional power. Got $(κ)"
     ))
     return nothing
 end
@@ -153,12 +154,11 @@ inexact spectral deferred correction [Speck et al., "Inexact spectral deferred
 corrections", 2016]. A node-solve error committed in sweep `k` is damped by
 the sweeps after it, so early sweeps need less accurate solves.
 
-The inexact sweeps form a geometric `κ`-ramp anchored at the first exact
+The inexact sweeps form a geometric `κ`-ramp anchored at an always-exact last
 sweep, in the spirit of the forcing terms of [Eisenstat and Walker, "Choosing
-the forcing terms in an inexact Newton method", 1996]: sweep
-`k ≤ inexact_sweeps` runs at `κ_base / factor^(inexact_sweeps - k + 1)`, one
-loosening step below the exact regime at the boundary, where `κ_base` is the
-`κ` of the `nlsolve` algorithm. Sweeps beyond `inexact_sweeps` run at `κ_base`. 
+the forcing terms in an inexact Newton method", 1996]: sweep `k` runs at 
+`κ_base^((k-1)/(num_sweeps - 1))`,  where `κ_base` is the reference `κ` 
+of the `nlsolve` algorithm. 
 The ramp sits on the conservative side of the matched loosening, since sweep 
 `k` has `num_sweeps - k` sweeps of damping ahead of it, which always exceeds 
 its exponent. Inexact solves in this form are used in production SDC codes 
@@ -167,16 +167,15 @@ corrections", 2026].
 
 The schedule plugs into the framework's own convergence test, which accepts a
 Newton iteration when `η * ndz < κ` with `η = θ / (1 - θ)` (Eisenstat and Walker) 
-estimated from the observed contraction, so a loose `κ` lets a node solve accept 
-after its first Newton step.
+estimated from the observed contraction, so a loose `κ` lets a node solve accept
+after fewer Newton steps.
 
-`inexact_sweeps = 0` (the default) leaves every sweep at `κ_base`.
+`is_inexact = false` (the default) leaves every sweep at `κ_base`.
 """
 function sdc_nlsolve_κ(alg::SDC, sweep::Int)
     κ = _nlalg_get_κ(alg.nlsolve)
-    exponent = alg.inexact_sweeps - sweep + 1
-    exponent <= 0 && return κ
-    return κ * inv(alg.inexact_factor)^exponent
+    alg.is_inexact || return κ 
+    return κ^((sweep - 1) / (alg.num_sweeps - 1))
 end
 
 """
@@ -184,18 +183,19 @@ end
 
 Write the sweep-dependent node-solve settings into every per-node `NLSolver`.
 
-`nlsolve!` reads `κ` and `maxiters` from mutable NLSolver` on every call.
-The inexact sweep just sets them before sweeping. Made unconditionally, on 
-exact sweeps writes the default settings from the the constructor back into fields, 
-which keeps a single unbranched code path.
+`nlsolve!` reads `κ` and `maxiters` from the mutable `NLSolver` on every call.
+The inexact sweep just sets them before sweeping. The write is unconditional,
+so an exact sweep puts the constructor's values back into the fields, which
+keeps a single unbranched code path.
 
 Loosening `κ` widens the threshold of the framework's own convergence test, which accepts 
 a Newton iteration when `η * ndz < κ` with `η = θ / (1 - θ)` (Eisenstat and Walker) 
 estimated from the observed contraction, so a loose `κ` lets a node implicit solve 
-accept after reduced number of Newton steps.
+accept after fewer Newton steps.
 
-`maxiters` is never touched, since a Newton loop that runs out of iterations reports 
-`Divergence`, so truncating the iteration would fail the node and reject the step. 
+`maxiters` is rewritten to the same value on every sweep and never loosened, since a
+Newton loop that runs out of iterations reports `Divergence`, so truncating the
+iteration would fail the node and reject the step. 
 Inexact sweeps stop early by meeting a loose convergence criterion, never by truncation.
 """
 function sdc_set_nlsolve_settings!(nlsolvers, alg::SDC, sweep::Int)
@@ -206,4 +206,15 @@ function sdc_set_nlsolve_settings!(nlsolvers, alg::SDC, sweep::Int)
         nls.maxiters = maxiters
     end
     return nothing
+end
+
+# The node solves of one node across the sweeps of a step are consecutive
+# contractions of the same iteration, so the first Newton iteration of a sweep has
+# the previous sweep's ratio to be tested against — the damping factor the inexact
+# `κ` ramp is calibrated with. `integrador.alg isa SDC` constant-folds, so the
+# shared convergence loop pays nothing for the other algorithms.
+function nlsolve_η_first_iteration(
+        ::OrdinaryDiffEqCore.AbstractNLSolver, integrator::ODEIntegrator
+    )
+    return integrator.alg isa SDC
 end

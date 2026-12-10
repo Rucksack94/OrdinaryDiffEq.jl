@@ -23,6 +23,25 @@ function _uninformative_step(nlsolver::NLSolver{<:NonlinearSolveAlg}, ndz)
 end
 
 """
+    nlsolve_η_first_iteration(nlsolver, integrator) -> Bool
+
+Whether [`nlsolve!`](@ref) may apply the `η`-based convergence test on the first
+nonlinear iteration.
+
+A fresh solve has no previous increment to form `θ = ndz / ndzprev` from, so the
+first iteration falls back to `nlsolver.prev_θ`, which is `1` unless the same
+solver converged before; `θ = 1` gives `η = Inf` and the test can never fire. That
+is why only adaptive integrators, which do provide feedback, are trusted there.
+
+An algorithm whose consecutive solves at one solver are consecutive contractions
+of the same iteration does have that feedback, and extends this to return `true`;
+spectral deferred correction is one, because a node's solve in sweep `k` is the
+previous solve for sweep `k + 1`. The default keeps every other algorithm on the
+two-iteration floor.
+"""
+nlsolve_η_first_iteration(nlsolver::AbstractNLSolver, integrator) = false
+
+"""
     compute_step!(nlsolver, integrator[, γW]) -> residual_norm
 
 Compute one candidate nonlinear iteration and return its scaled residual or
@@ -250,6 +269,8 @@ function nlsolve!(
         η = SciMLBase.value(θ / (1 - θ))
         # don't trust θ for non-adaptive on first iter because the solver doesn't provide feedback
         # for us to know whether our previous nlsolve converged sufficiently well
+        # adaptive integrators do, and so do algorithms that opt in through `nlsolve_η_first_iteration`
+        # because their consecutive solves are one contraction of the same iteration
         check_η_convergence = (
             iter > 1 ||
                 (
@@ -261,7 +282,8 @@ function nlsolve!(
                             nlsolver.cache.W !== nothing
                     )
                 )
-            )
+            ) || 
+                nlsolve_η_first_iteration(nlsolver, integrator)
         )
         if (iter == 1 && ndz < 1.0e-5) ||
                 (check_η_convergence && η >= zero(η) && η * ndz < κ)
