@@ -110,8 +110,8 @@ Dense output is the collocation polynomial through the final sweep's node values
         sweep. Out-of-place problems sweep serially whatever this is set to. On a
         `SplitODEProblem` it also needs `explicit_sweeper = SDCSweeper.Picard`,
         since explicit Euler couples each node to the ones before it.
-    - `is_inexact`: loosen the node-solve convergence criterion of the leading
-        sweeps, in the spirit of the forcing terms of Eisenstat and Walker: a
+    - `is_inexact`: loosen the node-solve convergence criterion of every sweep but 
+        the last, in the spirit of the forcing terms of Eisenstat and Walker: a
         node-solve error committed in sweep `k` is damped by the `num_sweeps - k`
         sweeps after it, so early sweeps need less accurate solves. The sweeps
         form a geometric ramp in `κ` from `1` on the first sweep down to the
@@ -123,7 +123,8 @@ Dense output is the collocation polynomial through the final sweep's node values
         tolerance-scaled Newton increment `ndz` satisfies `η · ndz < κ`, with
         `η = θ / (1 - θ)` from the observed contraction, so `κ = 1.0e-2` stops
         it at 1 % of the ODE tolerance. `false` (the default) runs every sweep
-        at `κ_base`. Requires `num_sweeps ≥ 2`.
+        at `κ_base`.  
+    `is_inexact = true` requires `num_sweeps ≥ 2` and `0 < nlsolve.κ < 1`.
     """,
     """
     num_nodes = 3,

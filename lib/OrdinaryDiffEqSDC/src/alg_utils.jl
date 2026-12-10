@@ -211,7 +211,7 @@ end
 # The node solves of one node across the sweeps of a step are consecutive
 # contractions of the same iteration, so the first Newton iteration of a sweep has
 # the previous sweep's ratio to be tested against — the damping factor the inexact
-# `κ` ramp is calibrated with. `integrador.alg isa SDC` constant-folds, so the
+# `κ` ramp is calibrated with. `integrator.alg isa SDC` constant-folds, so the
 # shared convergence loop pays nothing for the other algorithms.
 function nlsolve_η_first_iteration(
         ::OrdinaryDiffEqCore.AbstractNLSolver, integrator::ODEIntegrator

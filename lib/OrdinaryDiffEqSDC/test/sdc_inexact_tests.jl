@@ -15,6 +15,9 @@ using Test
     @test all(OrdinaryDiffEqSDC.sdc_nlsolve_κ(exact, k) == κ_base for k in 1:4)
 end
 
+@test OrdinaryDiffEqSDC.nlsolve_η_first_iteration ===
+    OrdinaryDiffEqNonlinearSolve.nlsolve_η_first_iteration
+
 @testset "is_inexact is validated at construction" begin
     @test_throws ArgumentError SDC(num_sweeps = 1, is_inexact = true)
     @test_throws ArgumentError SDC(num_sweeps = 4, is_inexact = true, nlsolve = NLNewton(κ = 1.0))
