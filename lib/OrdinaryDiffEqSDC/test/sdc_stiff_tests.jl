@@ -119,7 +119,7 @@ end
     alg_exact = SDC(num_nodes = 4, num_sweeps = 4, sweeper = SDCSweeper.LU)
     alg_inexact = SDC(
         num_nodes = 4, num_sweeps = 4, sweeper = SDCSweeper.LU,
-        inexact_sweeps = 3, inexact_factor = 1.0e-2
+        is_inexact = true
     )
     kw = (dt = 1 / 8, adaptive = false, save_everystep = false)
 
