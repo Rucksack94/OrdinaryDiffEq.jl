@@ -42,8 +42,7 @@ different tableau.
 | `sweeper` | `SDCSweeper.BE` | the preconditioner `QΔ`, see below |
 | `explicit_sweeper` | `SDCSweeper.FE` | the preconditioner for `f2` on a `SplitODEProblem`, `.FE` or `.Picard` |
 | `step_update` | `SDCStepUpdate.Quadrature` | `Quadrature` (`u_n + Δt Σ_m w_m f_m`) or `LastNode` (`u_M`) |
-| `inexact_sweeps` | `0` | number of leading sweeps whose node solves use a loosened tolerance, see *Inexact sweeps* below |
-| `inexact_factor` | `1.0e-1` | the assumed per-sweep contraction behind that loosening, in `(0, 1]` |
+| `is_inexact` | `false` | performes the first `num_sweeps - 1` inexactly, see *Inexact sweeps* below |
 
 Standard implicit-solver keywords (`autodiff`, `concrete_jac`, `linsolve`,
 `nlsolve`) are accepted and behave as elsewhere in the library.

@@ -43,7 +43,7 @@ end
     for (make, tag) in ((imex_oop, "oop"), (imex_iip, "iip")), K in 3:5
         alg = SDC(
             num_nodes = 4, num_sweeps = K, sweeper = SDCSweeper.BE,
-            inexact_sweeps = K - 1, inexact_factor = 1.0e-1
+            is_inexact = true
         )
         @testset "$tag K=$K" begin
             @test observed_order(make(), alg) ≈ K + 1 atol = 0.3
